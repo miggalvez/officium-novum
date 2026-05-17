@@ -499,6 +499,43 @@ describe('buildMatinsPlan', () => {
     ]);
   });
 
+  it('flags source-position Gloria only on non-Gloria Matins responsory positions', () => {
+    const corpus = new TestOfficeTextIndex();
+    corpus.add(
+      'horas/Latin/Sancti/11-01.txt',
+      festalMatinsSections()
+        .replace('[Responsory1]\nResp', '[Responsory1]\n@Commune/C4:Responsory8')
+        .replace('[Responsory3]\nResp', '[Responsory3]\nResp 3\n&Gloria\nResp 3 repeat')
+    );
+
+    const result = buildMatinsPlanWithWarnings({
+      celebration: celebration('Sancti/11-01', 'I', 'sanctoral'),
+      celebrationRules: baseRules(),
+      commemorations: [],
+      hourRules: HOUR_RULES,
+      temporal: temporal('2026-11-01', 'Pent23-0', 'time-after-pentecost', 'I'),
+      policy: rubrics1960Policy,
+      corpus,
+      version: version1960()
+    });
+
+    expect(result.plan.nocturnPlan[0]?.responsories).toMatchObject([
+      {
+        index: 1,
+        suppressEmbeddedGloria: true
+      },
+      {
+        index: 2
+      },
+      {
+        index: 3
+      }
+    ]);
+    expect(result.plan.nocturnPlan[0]?.responsories[2]).not.toHaveProperty(
+      'suppressEmbeddedGloria'
+    );
+  });
+
   it('uses ferial Matins psalms with one Paschal Alleluia antiphon for 1960 III-class sanctoral weekdays', () => {
     const corpus = new TestOfficeTextIndex();
     corpus.add('horas/Latin/Sancti/04-29.txt', festalMatinsSections());

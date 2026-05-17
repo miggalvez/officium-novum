@@ -314,17 +314,14 @@ function suppressEmbeddedResponsoryGloria(
 
     if (isResponsoryGloriaVersicle(node)) {
       changed = true;
-      const next = content[index + 1];
-      if (next && isResponsoryRepeatAfterGloria(next)) {
-        index += 1;
-      }
-      continue;
+      break;
     }
 
     out.push(node);
   }
 
-  return changed ? Object.freeze(out) : content;
+  const withoutDuplicateTail = stripDuplicateTerminalResponsoryRepeat(out);
+  return changed || withoutDuplicateTail !== out ? Object.freeze(withoutDuplicateTail) : content;
 }
 
 function isResponsoryGloriaVersicle(node: TextContent): boolean {
@@ -337,12 +334,45 @@ function isResponsoryGloriaVersicle(node: TextContent): boolean {
   return false;
 }
 
-function isResponsoryRepeatAfterGloria(node: TextContent): boolean {
-  if (node.type === 'verseMarker') {
-    return /^r\.?$/iu.test(node.marker.trim());
+function stripDuplicateTerminalResponsoryRepeat(content: readonly TextContent[]): readonly TextContent[] {
+  let lastIndex = content.length - 1;
+  while (lastIndex >= 0 && content[lastIndex]?.type === 'separator') {
+    lastIndex -= 1;
   }
-  if (node.type === 'text') {
-    return /^r\.\s*/iu.test(node.value.trim());
+  if (lastIndex <= 0) {
+    return content;
+  }
+
+  let previousIndex = lastIndex - 1;
+  while (previousIndex >= 0 && content[previousIndex]?.type === 'separator') {
+    previousIndex -= 1;
+  }
+  if (previousIndex < 0) {
+    return content;
+  }
+
+  const last = content[lastIndex]!;
+  const previous = content[previousIndex]!;
+  if (!isSameResponsoryRepeat(previous, last)) {
+    return content;
+  }
+
+  return [
+    ...content.slice(0, lastIndex),
+    ...content.slice(lastIndex + 1)
+  ];
+}
+
+function isSameResponsoryRepeat(left: TextContent, right: TextContent): boolean {
+  if (left.type === 'verseMarker' && right.type === 'verseMarker') {
+    return (
+      /^r\.?$/iu.test(left.marker.trim()) &&
+      /^r\.?$/iu.test(right.marker.trim()) &&
+      left.text.trim() === right.text.trim()
+    );
+  }
+  if (left.type === 'text' && right.type === 'text') {
+    return /^r\.\s*/iu.test(left.value.trim()) && left.value.trim() === right.value.trim();
   }
   return false;
 }

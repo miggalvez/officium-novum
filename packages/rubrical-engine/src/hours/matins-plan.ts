@@ -144,13 +144,15 @@ export function buildMatinsPlanWithWarnings(
         globalLessonIndex <= 9 &&
         shouldBuildResponsory(globalLessonIndex, shape.totalLessons, teDeum)
       ) {
+        const responsoryIndex = toResponsoryIndex(globalLessonIndex);
         responsories.push(
           buildResponsory(
-            toResponsoryIndex(globalLessonIndex),
+            responsoryIndex,
             input,
             feastFiles,
             warnings,
-            source
+            source,
+            isResponsoryGloriaEligible(responsoryIndex, shape.totalLessons, teDeum)
           )
         );
       }
@@ -620,9 +622,11 @@ function buildResponsory(
   input: BuildMatinsPlanInput,
   feastFiles: readonly ParsedFile[],
   warnings: RubricalWarning[],
-  lessonSource?: LessonPlan['source']
+  lessonSource: LessonPlan['source'] | undefined,
+  gloriaEligible: boolean
 ): ResponsorySource {
   const sectionName = `Responsory${index}`;
+  const allowRubrics1960FrontierSuppression = input.policy.name === 'rubrics-1960';
 
   if (usesPaschalOneNocturnScriptureResponsory3(input)) {
     if (index === 2) {
@@ -630,7 +634,15 @@ function buildResponsory(
       if (thirdScriptureResponsory) {
         return {
           index,
-          reference: thirdScriptureResponsory
+          reference: thirdScriptureResponsory.reference,
+          ...(responsoryCarriesSourcePositionGloria(
+            index,
+            thirdScriptureResponsory.content,
+            gloriaEligible,
+            allowRubrics1960FrontierSuppression
+          )
+            ? { suppressEmbeddedGloria: true }
+            : {})
         };
       }
     }
@@ -638,7 +650,15 @@ function buildResponsory(
     if (scriptureResponsory) {
       return {
         index,
-        reference: scriptureResponsory
+        reference: scriptureResponsory.reference,
+        ...(responsoryCarriesSourcePositionGloria(
+          index,
+          scriptureResponsory.content,
+          gloriaEligible,
+          allowRubrics1960FrontierSuppression
+        )
+          ? { suppressEmbeddedGloria: true }
+          : {})
       };
     }
   }
@@ -648,7 +668,12 @@ function buildResponsory(
     return {
       index,
       reference: officeReference(match.file.path, match.section.header),
-      ...(referencesDifferentNocturnFinalResponsory(index, match.section.content)
+      ...(responsoryCarriesSourcePositionGloria(
+        index,
+        match.section.content,
+        gloriaEligible,
+        allowRubrics1960FrontierSuppression
+      )
         ? { suppressEmbeddedGloria: true }
         : {})
     };
@@ -674,41 +699,121 @@ function buildResponsory(
   };
 }
 
-function referencesDifferentNocturnFinalResponsory(
+function isResponsoryGloriaEligible(
   index: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9,
-  content: readonly TextContent[]
+  totalLessons: number,
+  teDeum: MatinsPlan['teDeum']
+): boolean {
+  const responsoriesPerNocturn = totalLessons === 12 ? 4 : 3;
+  if (index % responsoriesPerNocturn === 0) {
+    return true;
+  }
+
+  return (
+    teDeum === 'say' &&
+    index + 1 === totalLessons &&
+    index % responsoriesPerNocturn === responsoriesPerNocturn - 1
+  );
+}
+
+function responsoryCarriesSourcePositionGloria(
+  index: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9,
+  content: readonly TextContent[],
+  gloriaEligible: boolean,
+  allowRubrics1960FrontierSuppression: boolean
 ): boolean {
   for (const node of content) {
     if (node.type === 'conditional') {
-      if (referencesDifferentNocturnFinalResponsory(index, node.content)) {
+      if (
+        responsoryCarriesSourcePositionGloria(
+          index,
+          node.content,
+          gloriaEligible,
+          allowRubrics1960FrontierSuppression
+        )
+      ) {
         return true;
       }
       continue;
     }
 
-    if (node.type !== 'reference') {
-      continue;
+    if (node.type === 'macroRef' && node.name === 'Gloria') {
+      const sourceIndex = responsorySourceIndex(node);
+      if (
+        sourceIndex !== null &&
+        sourceIndex !== index &&
+        shouldSuppressSourcePositionGloria(
+          index,
+          sourceIndex,
+          gloriaEligible,
+          allowRubrics1960FrontierSuppression
+        )
+      ) {
+        return true;
+      }
     }
 
-    const target = node.ref.section?.match(/^Responsory([1-9])$/u)?.[1];
-    if (!target) {
-      continue;
-    }
+    if (node.type === 'reference') {
+      const targetIndex = responsorySectionIndex(node.ref.section);
+      if (targetIndex === null) {
+        continue;
+      }
 
-    const targetIndex = Number(target);
-    if (targetIndex !== index && targetIndex % 3 === 0) {
-      return true;
+      if (
+        targetIndex !== index &&
+        (shouldSuppressSourcePositionGloria(
+          index,
+          targetIndex,
+          gloriaEligible,
+          allowRubrics1960FrontierSuppression
+        ) ||
+          (!gloriaEligible &&
+            allowRubrics1960FrontierSuppression &&
+            removesResponsoryGloriaInReference(node.ref.substitutions)))
+      ) {
+        return true;
+      }
     }
   }
 
   return false;
 }
 
+function shouldSuppressSourcePositionGloria(
+  index: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9,
+  sourceIndex: number,
+  gloriaEligible: boolean,
+  allowRubrics1960FrontierSuppression: boolean
+): boolean {
+  return (
+    sourceIndex % 3 === 0 ||
+    (!gloriaEligible && allowRubrics1960FrontierSuppression && index === 1)
+  );
+}
+
+function responsorySourceIndex(node: TextContent): number | null {
+  return responsorySectionIndex(node.source?.section);
+}
+
+function responsorySectionIndex(section: string | undefined): number | null {
+  const match = section?.match(/^Responsory([1-9])$/u);
+  return match ? Number(match[1]) : null;
+}
+
+function removesResponsoryGloriaInReference(
+  substitutions: readonly { readonly pattern: string; readonly replacement: string }[]
+): boolean {
+  return substitutions.some(
+    (substitution) =>
+      /&Gloria/u.test(substitution.pattern) && substitution.replacement.length === 0
+  );
+}
+
 function findScriptureResponsory(
   index: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9,
   input: BuildMatinsPlanInput,
   lessonSource?: LessonPlan['source']
-): TextReference | undefined {
+): { readonly reference: TextReference; readonly content: readonly TextContent[] } | undefined {
   if (lessonSource?.kind !== 'scripture' && lessonSource?.kind !== 'scripture-transferred') {
     return undefined;
   }
@@ -716,13 +821,17 @@ function findScriptureResponsory(
   const reference = lessonSource.pericope.reference;
   const sectionName = `Responsory${index}`;
   const file = safeResolveOfficeFile(input.corpus, canonicalOfficePath(reference.path));
-  if (!file?.sections.some((section) => section.header === sectionName)) {
+  const section = file?.sections.find((candidate) => candidate.header === sectionName);
+  if (!section) {
     return undefined;
   }
 
   return {
-    path: reference.path,
-    section: sectionName
+    reference: {
+      path: reference.path,
+      section: sectionName
+    },
+    content: section.content
   };
 }
 

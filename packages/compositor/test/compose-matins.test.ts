@@ -650,7 +650,7 @@ describe('composeHour(matins)', () => {
     expect(teDeum).toBeUndefined();
   });
 
-  it('suppresses embedded Gloria when a non-final Matins responsory carries source-position Gloria', () => {
+  it('suppresses embedded Gloria when a non-Gloria Matins responsory carries source-position Gloria', () => {
     const corpus = new InMemoryTextIndex();
     corpus.addFile(
       makeFileMulti('horas/Latin/Sancti/01-01', [
@@ -667,7 +667,8 @@ describe('composeHour(matins)', () => {
             { type: 'verseMarker', marker: 'V.', text: 'Benedícta tu in muliéribus.' },
             { type: 'verseMarker', marker: 'R.', text: 'Quia quem cæli cápere non póterant.' },
             { type: 'macroRef', name: 'Gloria' },
-            { type: 'verseMarker', marker: 'R.', text: 'Quia quem cæli cápere non póterant.' }
+            { type: 'separator' },
+            { type: 'verseMarker', marker: 'R.', text: 'Post Gloria repeat.' }
           ]
         }
       ])
@@ -746,6 +747,81 @@ describe('composeHour(matins)', () => {
 
     expect(rendered).toContain('Quia quem cæli cápere non póterant.');
     expect(rendered).not.toContain('Glória Patri, et Fílio, * et Spirítui Sancto.');
+    expect(rendered).not.toContain('Post Gloria repeat.');
+  });
+
+  it('collapses the duplicate terminal responsory repeat left by source-position Gloria substitutions', () => {
+    const corpus = new InMemoryTextIndex();
+    corpus.addFile(
+      makeFileMulti('horas/Latin/Sancti/11-01', [
+        {
+          header: 'Nocturn 3 Versum',
+          content: [{ type: 'verseMarker', marker: 'V.', text: 'Notum fecit Dóminus.' }]
+        },
+        { header: 'Lectio7', content: [{ type: 'text', value: 'Lectio septima.' }] },
+        {
+          header: 'Responsory7',
+          content: [
+            { type: 'verseMarker', marker: 'R.', text: 'Sint lumbi vestri præcíncti.' },
+            { type: 'text', value: '* Et vos símiles homínibus.' },
+            { type: 'verseMarker', marker: 'V.', text: 'Vigiláte ergo.' },
+            { type: 'verseMarker', marker: 'R.', text: 'Et vos símiles homínibus.' },
+            { type: 'verseMarker', marker: 'R.', text: 'Et vos símiles homínibus.' }
+          ]
+        }
+      ])
+    );
+
+    const hour: HourStructure = {
+      hour: 'matins',
+      slots: {
+        psalmody: {
+          kind: 'matins-nocturns',
+          nocturns: [
+            {
+              index: 3,
+              psalmody: [],
+              antiphons: [],
+              versicle: {
+                reference: { path: 'horas/Latin/Sancti/11-01', section: 'Nocturn 3 Versum' }
+              },
+              lessonIntroduction: 'ordinary',
+              lessons: [
+                {
+                  index: 7,
+                  source: {
+                    kind: 'patristic',
+                    reference: { path: 'horas/Latin/Sancti/11-01', section: 'Lectio7' }
+                  }
+                }
+              ],
+              responsories: [
+                {
+                  index: 7,
+                  reference: { path: 'horas/Latin/Sancti/11-01', section: 'Responsory7' },
+                  suppressEmbeddedGloria: true
+                }
+              ],
+              benedictions: []
+            }
+          ]
+        }
+      },
+      directives: []
+    };
+
+    const composed = composeHour({
+      corpus,
+      summary: buildSummary(hour),
+      version: stubVersion,
+      hour: 'matins',
+      options: { languages: ['Latin'] }
+    });
+    const rendered = composed.sections.flatMap((section) =>
+      section.lines.map((line) => renderRuns(line, 'Latin'))
+    );
+
+    expect(rendered.filter((line) => line === 'Et vos símiles homínibus.')).toHaveLength(1);
   });
 
   it('strips invitatory division markers from Psalm 94 verses while preserving antiphon stars', () => {
